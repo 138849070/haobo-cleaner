@@ -1,0 +1,5 @@
+﻿Liquid Glass Android
+Copyright (c) QWEA0
+Licensed under the MIT License.
+Source: https://github.com/QWEA0/Liquid-Glass-Android
+Bundled as app/libs/liquidglass.aar (unmodified build of the :liquidglass module).

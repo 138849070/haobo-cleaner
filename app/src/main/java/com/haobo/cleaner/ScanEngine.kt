@@ -62,6 +62,7 @@ class ScanEngine(
     suspend fun delete(items: List<JunkItem>): CleanReport = withContext(Dispatchers.IO) {
         var freed = 0L
         val failed = mutableListOf<String>()
+        val failedPaths = mutableListOf<String>()
         val statsOnly = mutableListOf<String>()
         for (item in items) {
             if (item.path.startsWith("stats:")) {
@@ -72,12 +73,17 @@ class ScanEngine(
                 item.path.startsWith("content://") -> saf.delete(item.path)
                 else -> backendFor(item.path)?.deletePath(item.path) ?: false
             }
-            if (ok) freed += item.size else failed += item.label
+            if (ok) {
+                freed += item.size
+            } else {
+                failed += item.label
+                failedPaths += item.path
+            }
         }
         if (statsOnly.isNotEmpty()) {
             failed += statsOnly.map { "$it（需要 Shizuku 才能直接清理）" }
         }
-        CleanReport(freed, failed)
+        CleanReport(freed, failed, failedPaths)
     }
 
     @Suppress("DEPRECATION")
@@ -289,6 +295,7 @@ class ScanEngine(
 data class CleanReport(
     val freedBytes: Long,
     val failed: List<String>,
+    val failedPaths: List<String> = emptyList(),
 )
 
 fun formatBytes(bytes: Long): String {
@@ -300,5 +307,5 @@ fun formatBytes(bytes: Long): String {
         value /= 1024
         index++
     }
-    return if (index == 0) "${bytes} B" else String.format("%.1f %s", value, units[index])
+    return if (index == 0) "${bytes} B" else String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }

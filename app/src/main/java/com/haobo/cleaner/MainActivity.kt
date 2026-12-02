@@ -1,17 +1,20 @@
-package com.haobo.cleaner
+﻿package com.haobo.cleaner
 
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,17 +27,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,16 +49,23 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import com.haobo.cleaner.ui.AuroraBackdropView
+import com.haobo.cleaner.ui.GlassPanel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -60,19 +74,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val night0 = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.navigationBarColor = if (night0) 0xFF0A1020.toInt() else 0xFFF3F7FF.toInt()
         allFilesGranted.value = Environment.isExternalStorageManager()
-        setContent {
+
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
+        }
+        val aurora = AuroraBackdropView(this).apply { setDarkMode(night) }
+        val compose = ComposeView(this)
+
+        setContentView(
+            FrameLayout(this).apply {
+                addView(aurora, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                addView(compose, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            },
+        )
+
+        compose.setContent {
             val granted by allFilesGranted
-            MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    HaoboApp(
-                        allFilesGranted = granted,
-                        onRequestAllFiles = { openAllFilesSettings() },
-                    )
-                }
+            MaterialTheme(
+                colorScheme = if (night) {
+                    darkColorScheme(primary = Color(0xFF7FB0FF), onPrimary = Color(0xFF052659))
+                } else {
+                    lightColorScheme(primary = Color(0xFF0A5CD6), onPrimary = Color.White)
+                },
+            ) {
+                HaoboApp(
+                    allFilesGranted = granted,
+                    backdrop = aurora,
+                    onRequestAllFiles = { openAllFilesSettings() },
+                )
             }
         }
     }
@@ -100,6 +137,7 @@ private sealed interface Screen {
 @Composable
 private fun HaoboApp(
     allFilesGranted: Boolean,
+    backdrop: View,
     onRequestAllFiles: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,7 +155,7 @@ private fun HaoboApp(
     var safGranted by remember { mutableStateOf(saf.granted) }
 
     val safLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val uri = result.data?.data
@@ -149,6 +187,7 @@ private fun HaoboApp(
             onRequestAllFiles = onRequestAllFiles,
             safGranted = safGranted,
             onRequestSaf = { safLauncher.launch(saf.requestIntent()) },
+            backdrop = backdrop,
             onOpen = { screen = Screen.Result(it) },
         )
         is Screen.Result -> ResultScreen(
@@ -156,6 +195,7 @@ private fun HaoboApp(
             engine = engine,
             stats = stats,
             enabled = shizukuReady || allFilesGranted || safGranted,
+            backdrop = backdrop,
             onBack = { screen = Screen.Home },
         )
     }
@@ -169,9 +209,13 @@ private fun HomeScreen(
     onRequestAllFiles: () -> Unit,
     safGranted: Boolean,
     onRequestSaf: () -> Unit,
+    backdrop: View,
     onOpen: (CleanGroup) -> Unit,
 ) {
-    val storage = remember { readStorage() }
+    // 权限或 SAF 状态变化时重新读取存储占用，避免停留在旧数字
+    var storage by remember { mutableStateOf(readStorage()) }
+    LaunchedEffect(allFilesGranted, safGranted) { storage = readStorage() }
+
     val ratio = if (storage.total > 0) {
         (storage.used.toFloat() / storage.total.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -179,41 +223,101 @@ private fun HomeScreen(
     }
     val shizukuReady = state is ShellState.Ready
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text(
-            text = "颢博清理",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            text = "存储 ${formatBytes(storage.used)} / ${formatBytes(storage.total)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .background(
-                    MaterialTheme.colorScheme.surfaceVariant,
-                    RoundedCornerShape(3.dp),
-                ),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(ratio)
-                    .fillMaxHeight()
-                    .background(
-                        MaterialTheme.colorScheme.primary,
-                        RoundedCornerShape(3.dp),
-                    ),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "颢博清理",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "本地清理 · 无广告",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         Spacer(Modifier.height(14.dp))
 
+        // 主存储卡：蓝色液态玻璃
+        GlassPanel(
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth(),
+            corner = 28.dp,
+            tint = 0xD90A5CD6,
+            dispersion = 0.28f,
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    text = "存储空间",
+                    fontSize = 12.sp,
+                    color = Color(0xCCFFFFFF),
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = formatBytes(storage.used),
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = " / ${formatBytes(storage.total)}",
+                        fontSize = 13.sp,
+                        color = Color(0xB3FFFFFF),
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(Color(0x33FFFFFF), RoundedCornerShape(3.dp)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(ratio)
+                            .fillMaxHeight()
+                            .background(Color(0xF2FFFFFF), RoundedCornerShape(3.dp)),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    Text(
+                        text = "已用 ${(ratio * 100).toInt()}%",
+                        fontSize = 11.sp,
+                        color = Color(0xB3FFFFFF),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "可用 ${formatBytes((storage.total - storage.used).coerceAtLeast(0L))}",
+                        fontSize = 11.sp,
+                        color = Color(0xB3FFFFFF),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = "权限",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
+
         PermissionCard(
+            backdrop = backdrop,
             title = if (allFilesGranted) "文件访问：已授权" else "文件访问：未授权",
             detail = if (allFilesGranted) {
                 "常规清理、大文件、安装包、空文件夹都可用"
@@ -227,6 +331,7 @@ private fun HomeScreen(
         Spacer(Modifier.height(8.dp))
 
         PermissionCard(
+            backdrop = backdrop,
             title = if (safGranted) "Android 目录：已授权" else "Android 目录：未授权",
             detail = if (safGranted) {
                 "应用清理、残留清理可用，不走 Shizuku"
@@ -240,6 +345,7 @@ private fun HomeScreen(
         Spacer(Modifier.height(8.dp))
 
         PermissionCard(
+            backdrop = backdrop,
             title = stateTitle(state),
             detail = stateHint(state),
             actionText = when (state) {
@@ -252,7 +358,14 @@ private fun HomeScreen(
             },
         )
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = "清理模块",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
 
         CleanGroup.entries.chunked(2).forEach { row ->
             Row(
@@ -267,6 +380,7 @@ private fun HomeScreen(
                         else -> allFilesGranted || shizukuReady
                     }
                     ModuleCard(
+                        backdrop = backdrop,
                         group = group,
                         modifier = Modifier.weight(1f),
                         enabled = enabled,
@@ -283,18 +397,29 @@ private fun HomeScreen(
 
 @Composable
 private fun PermissionCard(
+    backdrop: View,
     title: String,
     detail: String,
     actionText: String?,
     onAction: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    GlassPanel(
+        backdrop = backdrop,
+        modifier = Modifier.fillMaxWidth(),
+        corner = 20.dp,
+        tint = 0x38FFFFFF,
+        dispersion = 0.16f,
+    ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
                 Text(
                     text = detail,
                     style = MaterialTheme.typography.bodySmall,
@@ -313,24 +438,33 @@ private fun PermissionCard(
 
 @Composable
 private fun ModuleCard(
+    backdrop: View,
     group: CleanGroup,
     modifier: Modifier,
     enabled: Boolean,
     needsAppData: Boolean,
     onClick: () -> Unit,
 ) {
-    val clickModifier = if (enabled) Modifier.clickable { onClick() } else Modifier
-    Card(modifier = modifier.then(clickModifier)) {
+    GlassPanel(
+        backdrop = backdrop,
+        modifier = modifier,
+        onClick = if (enabled) onClick else null,
+        corner = 20.dp,
+        tint = if (enabled) 0x30FFFFFF else 0x14FFFFFF,
+        dispersion = 0.16f,
+    ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = group.title,
                 style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = group.desc,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.55f),
             )
             if (needsAppData) {
                 Spacer(Modifier.height(4.dp))
@@ -350,6 +484,7 @@ private fun ResultScreen(
     engine: ScanEngine,
     stats: StatsScanner,
     enabled: Boolean,
+    backdrop: View,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -374,18 +509,25 @@ private fun ResultScreen(
     val selected = items.filter { it.checked }
     val selectedBytes = selected.sumOf { it.size }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+    ) {
         BackHandler { onBack() }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 onClick = onBack,
-                modifier = Modifier.height(48.dp).width(80.dp),
+                modifier = Modifier.height(44.dp).width(70.dp),
             ) { Text("返回") }
             Spacer(Modifier.width(4.dp))
             Column {
                 Text(
                     text = group.title,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = if (scanning) "扫描中 · $stage" else "共 ${items.size} 项",
@@ -395,15 +537,14 @@ private fun ResultScreen(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         message?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -432,44 +573,55 @@ private fun ResultScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            items(items, key = { "${it.path}#${it.ruleName}" }) { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = item.checked,
-                        onCheckedChange = {
-                            items = items.map {
-                                if (it.path == item.path) it.copy(checked = !it.checked) else it
-                            }
-                        },
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+        GlassPanel(
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            corner = 20.dp,
+            tint = 0x2EFFFFFF,
+            dispersion = 0.14f,
+            fillContent = true,
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp)) {
+                itemsIndexed(items, key = { _, it -> "${it.path}#${it.ruleName}" }) { index, item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = item.checked,
+                            onCheckedChange = {
+                                // 只翻转当前这一项：相同 path 的其他条目不受影响
+                                val next = items.toMutableList()
+                                next[index] = item.copy(checked = !item.checked)
+                                items = next
+                            },
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = item.path,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = item.path,
+                            text = if (item.size > 0) formatBytes(item.size) else "—",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (item.size > 0) formatBytes(item.size) else "—",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
         }
 
+        Spacer(Modifier.height(10.dp))
         HorizontalDivider()
         Spacer(Modifier.height(8.dp))
         if (group.isAnalysis) {
@@ -515,7 +667,9 @@ private fun ResultScreen(
                                     append("，${report.failed.size} 项失败")
                                 }
                             }
-                            items = items.filterNot { it.checked }
+                            // 只移除清理成功的条目，失败项留在列表里可重试
+                            val failedPaths = report.failedPaths.toSet()
+                            items = items.filter { !it.checked || it.path in failedPaths }
                             busy = false
                         }
                     },

@@ -14,8 +14,8 @@ android {
         applicationId = "com.haobo.cleaner"
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.0"
+        versionCode = 8
+        versionName = "0.3.0"
     }
 
     buildFeatures {
@@ -54,6 +54,8 @@ kotlin {
 }
 
 dependencies {
+    // 液态玻璃（Liquid Glass 2.0，本地 AAR）
+    implementation(files("libs/liquidglass.aar"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
